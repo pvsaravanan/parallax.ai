@@ -10,12 +10,13 @@ export async function meteringMiddleware(
 
   res.on("finish", async () => {
     const latencyMs = Date.now() - start;
-    const apiKeyId = (req as any).apiKeyId ?? null;
-    const modelId = (req as any).modelId ?? "unknown";
-    const promptTokens = (req as any).promptTokens ?? 0;
-    const completionTokens = (req as any).completionTokens ?? 0;
+    const apiKeyId = req.apiKeyId ?? null;
+    const modelId = req.modelId ?? "unknown";
+    const promptTokens = req.promptTokens ?? 0;
+    const completionTokens = req.completionTokens ?? 0;
 
-    if (!apiKeyId) return;
+    // Only API-key traffic counts toward console usage and quotas.
+    if (!apiKeyId || !req.modelId) return;
 
     try {
       await pool.query(

@@ -11,7 +11,8 @@
     "lint": "pnpm -r lint",
     "type-check": "pnpm -r typecheck",
     "db:migrate": "pnpm --filter @parallax/gateway db:migrate && pnpm --filter @parallax/battle db:migrate",
-    "db:seed": "pnpm --filter @parallax/battle db:seed"
+    "db:seed": "pnpm --filter @parallax/battle db:seed",
+    "test": "pnpm -r --if-present test"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

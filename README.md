@@ -3,9 +3,8 @@
 > One platform. Every open-source model. Real community intelligence.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.0.0-brightgreen)](CHANGELOG.md)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
-[![API Status](https://img.shields.io/badge/API-OpenAI--compatible-orange)](docs/api.md)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](#contributing)
+[![API Status](https://img.shields.io/badge/API-OpenAI--compatible-orange)](#api-reference)
 
 **parallax.ai** is a unified open-source AI model platform that brings together the world's leading open-source language models — Llama, Mistral, Qwen, DeepSeek, Gemma, and more — under a single, elegant interface. It is simultaneously a consumer product, a developer tool, and a community-driven research instrument.
 
@@ -20,7 +19,6 @@
 - [API Reference](#api-reference)
 - [Module Structure](#module-structure)
 - [Contributing](#contributing)
-- [Roadmap](#roadmap)
 - [License](#license)
 
 ---
@@ -78,7 +76,7 @@ Drop-in replacement for `openai` — change the `base_url` and `model` name. No 
 ### Research & Leaderboard
 
 - **ELO Leaderboard** — Continuously updated human-preference rankings driven by Battle votes. Filterable by category (Coding, Reasoning, Creative, Factual QA, Instruction Following) and time window (all-time, 30 days, 7 days).
-- **Per-Model Statistics** — Standard benchmark scores (MMLU, HumanEval, MATH, MT-Bench, GSM8K), live latency metrics (TTFT, tokens/sec), architecture details, and usage popularity.
+- **Per-Model Statistics** — ELO by category, ELO history, win rate, live latency metrics (TTFT p50, tokens/sec over the last 7 days) and architecture details. Standard benchmark scores (MMLU, HumanEval, MATH, MT-Bench, GSM8K) are planned.
 - **Version Tracking** — ELO is tracked per model version to capture regressions and improvements across releases.
 - **Public Dataset** — Aggregated, anonymized battle results exported weekly as a public dataset for the research community.
 
@@ -98,9 +96,9 @@ The system is composed of four layers, with a dedicated analytics surface for th
 
 **Core Services Layer** — The Battle Engine randomly pairs models and enforces server-side anonymity. The ELO Engine processes vote events and recalculates rankings. The Vote Service writes to an append-only event log. The Benchmark Service and Anonymization Service support the research and privacy surfaces respectively.
 
-**Inference & Data Layer** — Model inference routes to Together AI, Groq, Fireworks AI, or self-hosted GPU infrastructure depending on model and load. Persistent state lives in PostgreSQL (relational) and a TimeSeries DB (latency metrics).
+**Inference & Data Layer** — Model inference routes to Together AI, Groq, Fireworks AI, or self-hosted GPU infrastructure depending on model and load. Persistent state lives in PostgreSQL, including per-request latency metrics (`inference_metrics`).
 
-**Leaderboard & Analytics Surface** — Decoupled from the request path. The Vote Event Log feeds an ELO Batch Job (runs every 5 minutes) that refreshes a Materialized View powering the leaderboard. Category filters, confidence intervals, per-version ELO tracking, live latency stats, and the weekly public dataset export all derive from this pipeline. Anti-manipulation controls (rate limiting + session validation) are enforced at the vote ingestion boundary.
+**Leaderboard & Analytics Surface** — Decoupled from the request path. The Vote Event Log feeds an ELO Batch Job (runs every 5 minutes) that refits Bradley–Terry ratings for every category × time window and serves them from an in-memory snapshot (the leaderboard's materialized view). Category filters, confidence intervals, per-version ELO tracking, live latency stats, and the weekly public dataset export all derive from this pipeline. Anti-manipulation controls (rate limiting + session validation) are enforced at the vote ingestion boundary.
 
 ---
 
@@ -108,9 +106,9 @@ The system is composed of four layers, with a dedicated analytics surface for th
 
 ### Prerequisites
 
-- Node.js ≥ 18
-- PostgreSQL ≥ 15
-- Redis ≥ 7
+- Node.js ≥ 20
+- pnpm 10 (`corepack enable` picks up the pinned version)
+- PostgreSQL ≥ 15 (or Docker, to use the bundled `docker-compose.yml`)
 
 ### Local Development
 
@@ -120,34 +118,57 @@ git clone https://github.com/pvsaravanan/parallax.ai.git
 cd parallax.ai
 
 # Install dependencies
-npm install
+pnpm install
 
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your provider API keys and database credentials
+# Start PostgreSQL (skip if you already run one)
+docker compose up -d postgres
 
-# Run database migrations
-npm run db:migrate
+# Set up environment variables (each service reads its own .env)
+cp apps/gateway/.env.example apps/gateway/.env
+cp apps/battle/.env.example apps/battle/.env
+# Optional: point the web app at non-default service URLs
+cp apps/web/.env.example apps/web/.env.local
+# Add provider API keys to apps/gateway/.env. Without them, development
+# falls back to clearly labeled mock replies so every flow still works.
 
-# Start development server
-npm run dev
+# Run database migrations, then seed models and mock votes
+pnpm db:migrate
+pnpm db:seed
+
+# Start web, gateway and battle together
+pnpm dev
 ```
 
-The app will be available at `http://localhost:3000`.
+| Service | URL |
+|---------|-----|
+| Web (Next.js) | `http://localhost:3000` |
+| Gateway | `http://localhost:4000` |
+| Battle engine | `http://localhost:4001` |
+
+Run the tests with `pnpm test`, and `pnpm type-check` / `pnpm lint` before opening a PR. `pnpm --filter @parallax/battle export` writes the public dataset on demand (the battle engine also does it weekly).
+
+After changing a schema in `apps/<service>/src/db/schema.ts`, generate a migration with `pnpm --filter @parallax/<service> exec drizzle-kit generate`. The two services share one database, and each records its migrations in its own table (`drizzle.__drizzle_migrations_gateway`, `drizzle.__drizzle_migrations_battle`).
 
 ### Environment Variables
 
-| Variable | Description | Required |
-|----------|-------------|----------|
-| `DATABASE_URL` | PostgreSQL connection string | Yes |
-| `REDIS_URL` | Redis connection string | Yes |
-| `TOGETHER_API_KEY` | Together AI API key for model inference | Yes |
-| `GROQ_API_KEY` | Groq API key for model inference | Yes |
-| `FIREWORKS_API_KEY` | Fireworks AI API key for model inference | Yes |
-| `JWT_SECRET` | Secret for signing session tokens | Yes |
-| `NEXT_PUBLIC_APP_URL` | Public-facing app URL | Yes |
+| Variable | Used by | Description |
+|----------|---------|-------------|
+| `DATABASE_URL` | gateway, battle | PostgreSQL connection string |
+| `JWT_SECRET` | gateway, battle | Signs session tokens; must be the same in both. 32+ characters in production |
+| `INTERNAL_SERVICE_TOKEN` | gateway, battle | Shared secret the battle engine uses to call the gateway; must match |
+| `TOGETHER_API_KEY` | gateway | Together AI API key for model inference |
+| `GROQ_API_KEY` | gateway | Groq API key for model inference |
+| `FIREWORKS_API_KEY` | gateway | Fireworks AI API key for model inference |
+| `MOCK_INFERENCE` | gateway | `1` forces mock replies, `0` disables the fallback (always off in production) |
+| `GATEWAY_URL` | battle | Gateway base URL (default `http://localhost:4000`) |
+| `ENCRYPTION_KEY` | battle | Key for voter pseudonyms in the public dataset |
+| `ELO_INTERVAL_MS` | battle | ELO batch job interval (default 5 minutes) |
+| `EXPORT_DIR` | battle | Where weekly dataset exports are written (default `exports`) |
+| `WEB_ORIGIN` | gateway, battle | Allowed CORS origins, comma-separated (default `http://localhost:3000`) |
+| `PORT` | gateway, battle | Listen port (defaults: 4000, 4001) |
+| `NEXT_PUBLIC_GATEWAY_URL` / `NEXT_PUBLIC_BATTLE_URL` | web | Service URLs for the browser (defaults: ports 4000, 4001) |
 
-See `.env.example` for the complete list.
+See `apps/gateway/.env.example`, `apps/battle/.env.example` and `apps/web/.env.example`.
 
 ---
 
@@ -184,39 +205,82 @@ POST https://api.parallax.ai/v1/chat/completions
 
 Models are specified in the format `{provider}/{model-name}`. The full catalog is available at `GET /v1/models`.
 
+The catalog lives in `packages/shared/src/catalog.ts`: 15 live models across the Llama, Mistral, Qwen, DeepSeek and Gemma families, plus 5 retired versions. Each entry lists provider routes in order of preference: the gateway uses the first provider whose API key is set and falls back to the next if a provider fails before sending any output.
+
+Routes were checked against the providers' public model and deprecation pages on 2026-12-29. Every live model is served by Fireworks AI, so `FIREWORKS_API_KEY` alone enables the whole catalog; Groq is a secondary route for Llama 3.3 70B and Llama 3.1 8B (enterprise tiers only since August 2026). Together AI has since removed the catalog's models, so it currently has no routes. Models no provider serves are marked `retired`: they keep their leaderboard history (ELO is per version), are left out of `GET /v1/models` (add `?include_retired=1` to see them), return `410 Gone` from completions, and are never paired in battles.
+
 Examples:
 - `meta/llama-3.3-70b-instruct`
-- `mistralai/mistral-large-2`
+- `mistralai/mixtral-8x7b-instruct`
 - `qwen/qwen2.5-72b-instruct`
-- `deepseek-ai/deepseek-r1`
-- `google/gemma-3-27b-it`
+- `deepseek-ai/deepseek-r1-distill-llama-70b`
+- `google/gemma-2-27b-it`
 
-Full API documentation is available in [`docs/api.md`](docs/api.md).
+### Endpoints
+
+**Gateway** (`:4000`)
+
+| Method & path | Auth | Description |
+|---------------|------|-------------|
+| `POST /v1/chat/completions` | API key or session | OpenAI-compatible completions, streaming (SSE) or not |
+| `GET /v1/models` | — | Model catalog with parallax metadata (`available: false` means no provider key) |
+| `GET /v1/models/{id}/metrics` | — | Live latency over the last 7 days |
+| `POST /v1/auth/signup`, `/login`, `/guest` | — | Returns a session token |
+| `GET /v1/auth/me` | session | Current user |
+| `GET /v1/keys`, `POST /v1/keys`, `DELETE /v1/keys/{id}` | signed-in session | Manage API keys (the full key is returned once, on creation) |
+| `GET /v1/usage` | signed-in session | Token usage this month across your keys |
+
+Requests are rate limited per key (or per user) by tier, and API keys have a monthly token quota (`packages/shared/src/constants.ts`). Errors use the OpenAI error shape.
+
+**Battle engine** (`:4001`)
+
+| Method & path | Auth | Description |
+|---------------|------|-------------|
+| `POST /v1/battle/start` | session (guest ok) | Pairs two anonymous models; optional `category` |
+| `POST /v1/battle/{id}/turn` | session | Streams side `A` or `B` as SSE of `{ "content" }` deltas (no model metadata) |
+| `POST /v1/battle/{id}/vote` | session | `A`, `B`, `TIE` or `BOTH_BAD`; returns the reveal |
+| `GET /v1/battle/{id}` | session | Status; identities only after the vote |
+| `GET /v1/leaderboard?category=&window=all\|30d\|7d` | — | Ratings with 95% CIs, W/L/T and 7-day trend |
+| `GET /v1/stats/{id}` | — | Per-model ELO, rank, category breakdown, history |
+| `GET /v1/export/latest`, `/v1/export/files/{file}` | — | Weekly public dataset (CSV) |
+
+Vote integrity: a vote needs at least one completed turn from both sides, must come at least 2 seconds after the last response, is limited to one per battle and 30 per user per hour, and battles are capped at 60 per user per hour (`apps/battle/src/services/integrity.ts`, tested in `apps/battle/test`).
 
 ---
 
 ## Module Structure
 
+A pnpm workspace:
+
 ```
-src/
-├── modules/
-│   ├── design-system/        # Tokens, components, layout primitives
-│   ├── direct-chat/          # Single-model chat interface
-│   ├── comparison/           # Side-by-Side and Battle Mode
-│   ├── leaderboard/          # ELO leaderboard and model stats pages
-│   ├── developer-console/    # API key management and usage dashboard
-│   ├── auth/                 # Authentication and session management
-│   ├── api-gateway/          # Model routing, streaming, usage metering
-│   └── battle-engine/        # ELO pipeline, vote ingestion, analytics
-├── lib/                      # Shared utilities
-└── tests/                    # Test suites per module
+apps/
+├── web/                      # Next.js 14 frontend (chat modes, leaderboard, developer console)
+│   ├── app/(app)/            # Routes with the sidebar: /chat/{battle,compare,direct}, /leaderboard, /models/{id}, /console/*
+│   ├── app/(auth)/           # /login, /signup, /reset-password
+│   ├── components/           # chat/, battle/, leaderboard/, console/, auth/, ui/
+│   ├── hooks/                # useAuth, useChat (streaming, history, voting for all three modes)
+│   └── lib/                  # API + SSE client, auth store, conversation history (localStorage)
+├── gateway/                  # Express API gateway (:4000): auth, rate limiting, routing, metering
+│   ├── src/providers/        # Together, Groq, Fireworks
+│   ├── src/routes/           # /v1/chat/completions, /v1/models, /v1/usage
+│   ├── src/db/               # Drizzle schema (users, api_keys, usage_logs, inference_metrics) and migrate script
+│   ├── test/                 # Session token and password tests
+│   └── drizzle/              # Generated SQL migrations
+└── battle/                   # Express battle engine (:4001): pairing, votes, ELO, leaderboard
+    ├── src/services/         # elo (Bradley–Terry), leaderboard batch job, pairing, integrity, anonymizer, export
+    ├── src/routes/           # /v1/battle/*, /v1/leaderboard, /v1/stats/:modelId
+    ├── src/db/               # Drizzle schema (models, battle_sessions, votes, elo_history), migrate and seed
+    ├── test/                 # ELO, pairing and vote-integrity tests
+    └── drizzle/              # Generated SQL migrations
+packages/
+└── shared/                   # Model catalog, API types, constants; ./server: JWT + password helpers (@parallax/shared)
 ```
 
 ---
 
 ## Contributing
 
-Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before submitting a pull request.
+Contributions are welcome. Open an issue to discuss larger changes before submitting a pull request.
 
 ### Development Principles
 
@@ -227,7 +291,7 @@ Contributions are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) befo
 
 ### Reporting Issues
 
-Please use [GitHub Issues](https://github.com/parallax-ai/parallax/issues) for bug reports and feature requests. For security vulnerabilities, see [`SECURITY.md`](SECURITY.md).
+Please use [GitHub Issues](https://github.com/pvsaravanan/parallax.ai/issues) for bug reports and feature requests. Please report security vulnerabilities privately to the maintainers rather than in a public issue.
 
 ---
 

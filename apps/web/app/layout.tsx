@@ -37,10 +37,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className="dark">
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} ${bebasNeue.variable} ${sourceSerif4.variable} antialiased bg-background text-foreground font-sans`}
-      >
+    <html
+      lang="en"
+      className={`dark ${geistSans.variable} ${geistMono.variable} ${bebasNeue.variable} ${sourceSerif4.variable}`}
+    >
+      <body className="antialiased bg-background text-foreground font-sans">
         {children}
       </body>
     </html>

@@ -1,3 +1,4 @@
+import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
@@ -14,7 +15,12 @@ const db = drizzle(pool);
 
 async function run() {
   try {
-    await migrate(db, { migrationsFolder: path.join(__dirname, "../../../drizzle") });
+    await migrate(db, {
+      // apps/gateway/drizzle (drizzle.config.ts "out")
+      migrationsFolder: path.join(__dirname, "../../drizzle"),
+      // Both services share one database, so each keeps its own migration journal.
+      migrationsTable: "__drizzle_migrations_gateway",
+    });
     console.log("Gateway migrations applied");
   } catch (err) {
     console.error("Migration failed:", err);

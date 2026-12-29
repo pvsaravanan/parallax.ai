@@ -1,39 +1,31 @@
+import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
+import { MODEL_CATALOG } from "@parallax/shared";
 import { models, votes, type NewModel } from "./schema.js";
 
-const MODELS_TO_SEED: NewModel[] = [
-  // Llama (5)
-  { name: "llama-3.3-70b-instruct", version: "3.3", family: "llama", eloScore: 1000, voteCount: 0 },
-  { name: "llama-3.1-70b-instruct", version: "3.1", family: "llama", eloScore: 1000, voteCount: 0 },
-  { name: "llama-3.1-8b-instruct", version: "3.1", family: "llama", eloScore: 1000, voteCount: 0 },
-  { name: "llama-3.2-3b-instruct", version: "3.2", family: "llama", eloScore: 1000, voteCount: 0 },
-  { name: "llama-3-8b-instruct", version: "3.0", family: "llama", eloScore: 1000, voteCount: 0 },
-  // Mistral (3)
-  { name: "mistral-7b-instruct-v0.3", version: "0.3", family: "mistral", eloScore: 1000, voteCount: 0 },
-  { name: "mixtral-8x7b-instruct", version: "8x7b", family: "mistral", eloScore: 1000, voteCount: 0 },
-  { name: "mistral-small-2409", version: "2409", family: "mistral", eloScore: 1000, voteCount: 0 },
-  // Qwen (3)
-  { name: "qwen2.5-72b-instruct", version: "2.5", family: "qwen", eloScore: 1000, voteCount: 0 },
-  { name: "qwen2.5-7b-instruct", version: "2.5", family: "qwen", eloScore: 1000, voteCount: 0 },
-  { name: "qwen2-72b-instruct", version: "2.0", family: "qwen", eloScore: 1000, voteCount: 0 },
-  // DeepSeek (2)
-  { name: "deepseek-r1-distill-llama-70b", version: "r1", family: "deepseek", eloScore: 1000, voteCount: 0 },
-  { name: "deepseek-v2-chat", version: "v2", family: "deepseek", eloScore: 1000, voteCount: 0 },
-  // Gemma (2)
-  { name: "gemma-2-27b-it", version: "2", family: "gemma", eloScore: 1000, voteCount: 0 },
-  { name: "gemma-2-9b-it", version: "2", family: "gemma", eloScore: 1000, voteCount: 0 },
-];
+// Development data. The models come from the shared catalog; the votes are random mock data
+// spread over the last 60 days, so the leaderboard and time-window filters have something to show.
+const MODELS_TO_SEED: NewModel[] = MODEL_CATALOG.map((m) => ({
+  name: m.id,
+  version: m.version,
+  family: m.family,
+  isActive: !m.retired,
+  eloScore: 1000,
+  voteCount: 0,
+}));
 
 const CATEGORIES = ["coding", "reasoning", "creative", "factual_qa", "instruction_following"];
 const WINNERS = ["A", "B", "TIE", "BOTH_BAD"] as const;
 
 async function seed() {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });
-  const db = drizzle(pool);
+  // A transaction must run on a single connection, so check one out of the pool.
+  const client = await pool.connect();
+  const db = drizzle(client);
 
   try {
-    await pool.query("BEGIN");
+    await client.query("BEGIN");
 
     // Check if models already exist
     const existing = await db.select().from(models);
@@ -42,6 +34,13 @@ async function seed() {
     } else {
       await db.insert(models).values(MODELS_TO_SEED);
       console.log(`Inserted ${MODELS_TO_SEED.length} models`);
+    }
+    // Add catalog models introduced after the first seed.
+    const known = new Set((await db.select({ name: models.name }).from(models)).map((m) => m.name));
+    const missing = MODELS_TO_SEED.filter((m) => !known.has(m.name));
+    if (existing.length > 0 && missing.length > 0) {
+      await db.insert(models).values(missing);
+      console.log(`Inserted ${missing.length} new catalog models`);
     }
 
     // Generate 500 mock votes if votes table is empty
@@ -66,6 +65,8 @@ async function seed() {
           modelBId: modelB.id,
           winner: WINNERS[Math.floor(Math.random() * WINNERS.length)],
           category: CATEGORIES[Math.floor(Math.random() * CATEGORIES.length)],
+          userId: `seed_${i % 50}`,
+          createdAt: new Date(Date.now() - Math.random() * 60 * 86_400_000),
         });
       }
 
@@ -75,16 +76,17 @@ async function seed() {
         const batch = mockVotes.slice(i, i + BATCH_SIZE);
         await db.insert(votes).values(batch);
       }
-      console.log(`Inserted ${mockVotes.length} mock votes`);
+      console.log(`Inserted ${mockVotes.length} mock votes (random, for development only)`);
     }
 
-    await pool.query("COMMIT");
+    await client.query("COMMIT");
     console.log("Seed completed successfully");
   } catch (err) {
-    await pool.query("ROLLBACK");
+    await client.query("ROLLBACK");
     console.error("Seed failed:", err);
-    process.exit(1);
+    process.exitCode = 1;
   } finally {
+    client.release();
     await pool.end();
   }
 }

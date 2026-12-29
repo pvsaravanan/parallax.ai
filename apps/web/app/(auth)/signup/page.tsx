@@ -1,3 +1,10 @@
-export default function SignupPage() {
-  return <div>Signup</div>;
+import { Suspense } from "react";
+import { AuthForm } from "@/components/auth";
+
+export default function Page() {
+  return (
+    <Suspense>
+      <AuthForm mode="signup" />
+    </Suspense>
+  );
 }

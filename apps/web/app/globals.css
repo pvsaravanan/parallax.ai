@@ -4,6 +4,7 @@
 
 :root {
   /* Parallax Design System */
+  /* Font tokens map to the next/font variables set on <html> in app/layout.tsx. */
   --color-bg: #0A0A0F;
   --color-surface: #13131A;
   --color-border: #1E1E2E;
@@ -11,11 +12,10 @@
   --color-text-muted: #6B6B80;
   --color-accent: #6EE7FF;
   --color-accent-dim: #1A3A42;
-  --font-anthropic-sans: "Anthropic Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-  --font-anthropic-serif: "Anthropic Serif", Georgia, "Arial Hebrew", "Noto Sans Hebrew", "Times New Roman", Times, "Hiragino Sans", "Yu Gothic", Meiryo, "Noto Sans CJK JP", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", serif;
-  --font-anthropic-mono: "Anthropic Mono", ui-monospace, monospace;
+  --font-anthropic-sans: var(--font-geist-sans), system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-anthropic-serif: var(--font-source-serif), Georgia, "Arial Hebrew", "Noto Sans Hebrew", "Times New Roman", Times, "Hiragino Sans", "Yu Gothic", Meiryo, "Noto Sans CJK JP", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", serif;
+  --font-anthropic-mono: var(--font-geist-mono), ui-monospace, monospace;
   --font-open-dyslexic: "OpenDyslexic", "Comic Sans MS", ui-serif, serif;
-  --font-bebas: var(--font-anthropic-sans);
 
   --bg-0: #0A0A0F;
   --bg-000: #050507;
